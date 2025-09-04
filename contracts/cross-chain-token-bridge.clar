@@ -47,6 +47,36 @@
   {tx-hash: (buff 32), validator: principal}
   bool
 )
+(define-map bridge-statistics
+  uint
+  {
+    total-volume: uint,
+    transaction-count: uint,
+    total-fees-collected: uint,
+    last-activity: uint
+  }
+)
+(define-map daily-statistics
+  {chain-id: uint, day: uint}
+  {
+    volume: uint,
+    transactions: uint,
+    fees: uint
+  }
+)
+(define-map validator-performance
+  principal
+  {
+    validations-count: uint,
+    first-validation: uint,
+    last-validation: uint
+  }
+)
+
+(define-data-var total-bridge-volume uint u0)
+(define-data-var total-bridge-transactions uint u0)
+(define-data-var total-fees-collected uint u0)
+(define-data-var bridge-launch-block uint u0)
 
 (define-read-only (get-name)
   (ok (var-get token-name))
@@ -103,8 +133,98 @@
   (default-to false (map-get? bridge-validators validator))
 )
 
+(define-read-only (get-bridge-analytics)
+  {
+    total-volume: (var-get total-bridge-volume),
+    total-transactions: (var-get total-bridge-transactions),
+    total-fees: (var-get total-fees-collected),
+    launch-block: (var-get bridge-launch-block),
+    uptime-blocks: (- stacks-block-height (var-get bridge-launch-block))
+  }
+)
+
+(define-read-only (get-chain-statistics (chain-identifier uint))
+  (default-to 
+    {total-volume: u0, transaction-count: u0, total-fees-collected: u0, last-activity: u0}
+    (map-get? bridge-statistics chain-identifier)
+  )
+)
+
+(define-read-only (get-daily-statistics (chain-identifier uint) (day uint))
+  (default-to 
+    {volume: u0, transactions: u0, fees: u0}
+    (map-get? daily-statistics {chain-id: chain-identifier, day: day})
+  )
+)
+
+(define-read-only (get-validator-performance (validator principal))
+  (default-to 
+    {validations-count: u0, first-validation: u0, last-validation: u0}
+    (map-get? validator-performance validator)
+  )
+)
+
+(define-read-only (get-current-day)
+  (/ stacks-block-height u144)
+)
+
+(define-read-only (calculate-bridge-efficiency)
+  (let ((total-vol (var-get total-bridge-volume))
+        (total-fees (var-get total-fees-collected)))
+    (if (> total-vol u0)
+      (/ (* total-fees u10000) total-vol)
+      u0
+    )
+  )
+)
+
 (define-private (set-balance (who principal) (amount uint))
   (map-set token-balances who amount)
+)
+
+(define-private (update-chain-statistics (chain-identifier uint) (amount uint) (fee uint))
+  (let ((current-stats (get-chain-statistics chain-identifier))
+        (current-day (get-current-day))
+        (daily-key {chain-id: chain-identifier, day: current-day})
+        (current-daily (get-daily-statistics chain-identifier current-day)))
+    
+    (map-set bridge-statistics chain-identifier
+      {
+        total-volume: (+ (get total-volume current-stats) amount),
+        transaction-count: (+ (get transaction-count current-stats) u1),
+        total-fees-collected: (+ (get total-fees-collected current-stats) fee),
+        last-activity: stacks-block-height
+      }
+    )
+    
+    (map-set daily-statistics daily-key
+      {
+        volume: (+ (get volume current-daily) amount),
+        transactions: (+ (get transactions current-daily) u1),
+        fees: (+ (get fees current-daily) fee)
+      }
+    )
+    
+    (var-set total-bridge-volume (+ (var-get total-bridge-volume) amount))
+    (var-set total-bridge-transactions (+ (var-get total-bridge-transactions) u1))
+    (var-set total-fees-collected (+ (var-get total-fees-collected) fee))
+    true
+  )
+)
+
+(define-private (update-validator-stats (validator principal))
+  (let ((current-performance (get-validator-performance validator)))
+    (map-set validator-performance validator
+      {
+        validations-count: (+ (get validations-count current-performance) u1),
+        first-validation: (if (is-eq (get validations-count current-performance) u0) 
+                            stacks-block-height 
+                            (get first-validation current-performance)),
+        last-validation: stacks-block-height
+      }
+    )
+    true
+  )
 )
 
 (define-public (transfer (amount uint) (sender principal) (recipient principal) (memo (optional (buff 34))))
@@ -245,6 +365,8 @@
         }
       )
       
+      (update-chain-statistics destination-chain amount (var-get bridge-fee))
+      
       (print {
         action: "bridge-lock",
         sender: tx-sender,
@@ -278,6 +400,7 @@
       )
       
       (map-set validator-signatures {tx-hash: tx-hash, validator: tx-sender} true)
+      (update-validator-stats tx-sender)
       
       (print {
         action: "bridge-unlock-validated",
@@ -341,3 +464,4 @@
 (map-set supported-chains u56 true)
 (map-set supported-chains u137 true)
 (map-set bridge-validators contract-owner true)
+(var-set bridge-launch-block stacks-block-height)

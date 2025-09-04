@@ -11,6 +11,9 @@ A decentralized token bridge built on Stacks blockchain that enables seamless as
 - 🛡️ **Emergency Controls**: Owner-controlled emergency functions
 - 📊 **Transaction Tracking**: Complete audit trail of bridge operations
 - 🎯 **SIP-010 Compliant**: Full fungible token standard compliance
+- 📈 **Real-Time Analytics**: Bridge performance metrics and statistics
+- 🔍 **Validator Performance**: Track validator activity and efficiency
+- 📅 **Daily Statistics**: Granular daily tracking per chain
 
 ## 🏗️ Architecture
 
@@ -38,6 +41,12 @@ The bridge operates using a lock-and-mint mechanism:
 | `get-bridge-transaction` | Returns bridge transaction details |
 | `get-pending-withdrawal` | Returns pending withdrawal info |
 | `is-validator` | Checks if address is a validator |
+| `get-bridge-analytics` | Returns overall bridge statistics |
+| `get-chain-statistics` | Returns statistics for specific chain |
+| `get-daily-statistics` | Returns daily stats for chain |
+| `get-validator-performance` | Returns validator activity metrics |
+| `get-current-day` | Returns current day number |
+| `calculate-bridge-efficiency` | Returns fee-to-volume ratio |
 
 ### 📝 Public Functions
 
@@ -138,6 +147,30 @@ The contract initializes with:
 
 ;; Update bridge fee
 (contract-call? .cross-chain-token-bridge update-bridge-fee u2000)
+```
+
+### 📈 Analytics & Monitoring
+
+```clarity
+;; Get overall bridge statistics
+(contract-call? .cross-chain-token-bridge get-bridge-analytics)
+;; Returns: {total-volume: uint, total-transactions: uint, total-fees: uint, launch-block: uint, uptime-blocks: uint}
+
+;; Get chain-specific statistics
+(contract-call? .cross-chain-token-bridge get-chain-statistics u1)
+;; Returns: {total-volume: uint, transaction-count: uint, total-fees-collected: uint, last-activity: uint}
+
+;; Get daily statistics for Ethereum
+(contract-call? .cross-chain-token-bridge get-daily-statistics u1 u365)
+;; Returns: {volume: uint, transactions: uint, fees: uint}
+
+;; Check validator performance
+(contract-call? .cross-chain-token-bridge get-validator-performance 'ST1VALIDATOR123...)
+;; Returns: {validations-count: uint, first-validation: uint, last-validation: uint}
+
+;; Calculate bridge efficiency (fee ratio)
+(contract-call? .cross-chain-token-bridge calculate-bridge-efficiency)
+;; Returns: fee-to-volume ratio in basis points
 ```
 
 ## 🧪 Testing
