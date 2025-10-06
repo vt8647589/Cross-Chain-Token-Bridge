@@ -14,6 +14,9 @@ A decentralized token bridge built on Stacks blockchain that enables seamless as
 - 📈 **Real-Time Analytics**: Bridge performance metrics and statistics
 - 🔍 **Validator Performance**: Track validator activity and efficiency
 - 📅 **Daily Statistics**: Granular daily tracking per chain
+- 🔐 **Multi-Signature Security**: Configurable validator threshold for transaction approval
+- ✅ **Consensus-Based Validation**: Require multiple validators to approve withdrawals
+- 🛡️ **Byzantine Fault Tolerance**: Protect against single validator compromise
 
 ## 🏗️ Architecture
 
@@ -47,6 +50,11 @@ The bridge operates using a lock-and-mint mechanism:
 | `get-validator-performance` | Returns validator activity metrics |
 | `get-current-day` | Returns current day number |
 | `calculate-bridge-efficiency` | Returns fee-to-volume ratio |
+| `get-validation-threshold` | Returns required signature count |
+| `get-active-validator-count` | Returns total active validators |
+| `get-transaction-signatures` | Returns signatures for transaction |
+| `has-validator-signed` | Checks if validator signed transaction |
+| `is-transaction-approved` | Checks if threshold met |
 
 ### 📝 Public Functions
 
@@ -68,6 +76,7 @@ The bridge operates using a lock-and-mint mechanism:
 - `remove-validator` - Remove bridge validator
 - `update-bridge-fee` - Update bridge fee
 - `update-bridge-limits` - Update bridge amount limits
+- `set-validation-threshold` - Set multi-sig threshold
 - `emergency-withdraw` - Emergency token withdrawal
 
 ## 🚀 Quick Start
@@ -173,6 +182,31 @@ The contract initializes with:
 ;; Returns: fee-to-volume ratio in basis points
 ```
 
+### 🔐 Multi-Signature Validation
+
+```clarity
+;; Set validation threshold (requires 3 of 5 validators)
+(contract-call? .cross-chain-token-bridge set-validation-threshold u3)
+
+;; Check transaction approval status
+(contract-call? .cross-chain-token-bridge is-transaction-approved 0x1234...)
+;; Returns: true if threshold met
+
+;; Get transaction signatures
+(contract-call? .cross-chain-token-bridge get-transaction-signatures 0x1234...)
+;; Returns: {signature-count: uint, validators: (list principal)}
+
+;; Check if specific validator signed
+(contract-call? .cross-chain-token-bridge has-validator-signed 0x1234... 'ST1VALIDATOR...)
+;; Returns: true/false
+
+;; Get current threshold and validator count
+(contract-call? .cross-chain-token-bridge get-validation-threshold)
+;; Returns: u2 (default)
+(contract-call? .cross-chain-token-bridge get-active-validator-count)
+;; Returns: total active validators
+```
+
 ## 🧪 Testing
 
 Run the test suite:
@@ -250,6 +284,9 @@ Validators are responsible for confirming cross-chain transactions. To become a 
 | u106 | Invalid signature |
 | u107 | Transaction expired |
 | u108 | Invalid recipient |
+| u109 | Insufficient signatures |
+| u110 | Validator already signed |
+| u111 | Invalid threshold |
 
 ## 📄 License
 

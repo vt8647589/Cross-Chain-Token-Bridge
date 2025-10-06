@@ -10,6 +10,9 @@
 (define-constant err-invalid-signature (err u106))
 (define-constant err-transaction-expired (err u107))
 (define-constant err-invalid-recipient (err u108))
+(define-constant err-insufficient-signatures (err u109))
+(define-constant err-already-signed (err u110))
+(define-constant err-invalid-threshold (err u111))
 
 (define-data-var bridge-paused bool false)
 (define-data-var total-supply uint u1000000000000)
@@ -77,6 +80,16 @@
 (define-data-var total-bridge-transactions uint u0)
 (define-data-var total-fees-collected uint u0)
 (define-data-var bridge-launch-block uint u0)
+(define-data-var validation-threshold uint u2)
+(define-data-var active-validator-count uint u0)
+
+(define-map transaction-signatures
+  (buff 32)
+  {
+    signature-count: uint,
+    validators: (list 10 principal)
+  }
+)
 
 (define-read-only (get-name)
   (ok (var-get token-name))
@@ -175,6 +188,31 @@
       (/ (* total-fees u10000) total-vol)
       u0
     )
+  )
+)
+
+(define-read-only (get-validation-threshold)
+  (var-get validation-threshold)
+)
+
+(define-read-only (get-active-validator-count)
+  (var-get active-validator-count)
+)
+
+(define-read-only (get-transaction-signatures (tx-hash (buff 32)))
+  (default-to 
+    {signature-count: u0, validators: (list)}
+    (map-get? transaction-signatures tx-hash)
+  )
+)
+
+(define-read-only (has-validator-signed (tx-hash (buff 32)) (validator principal))
+  (default-to false (map-get? validator-signatures {tx-hash: tx-hash, validator: validator}))
+)
+
+(define-read-only (is-transaction-approved (tx-hash (buff 32)))
+  (let ((sig-data (get-transaction-signatures tx-hash)))
+    (>= (get signature-count sig-data) (var-get validation-threshold))
   )
 )
 
@@ -298,18 +336,30 @@
 (define-public (add-validator (validator principal))
   (begin
     (asserts! (is-eq tx-sender contract-owner) err-owner-only)
-    (map-set bridge-validators validator true)
-    (print {action: "validator-added", validator: validator})
-    (ok true)
+    (let ((was-validator (is-validator validator)))
+      (map-set bridge-validators validator true)
+      (if (not was-validator)
+        (var-set active-validator-count (+ (var-get active-validator-count) u1))
+        true
+      )
+      (print {action: "validator-added", validator: validator})
+      (ok true)
+    )
   )
 )
 
 (define-public (remove-validator (validator principal))
   (begin
     (asserts! (is-eq tx-sender contract-owner) err-owner-only)
-    (map-set bridge-validators validator false)
-    (print {action: "validator-removed", validator: validator})
-    (ok true)
+    (let ((was-validator (is-validator validator)))
+      (map-set bridge-validators validator false)
+      (if was-validator
+        (var-set active-validator-count (- (var-get active-validator-count) u1))
+        true
+      )
+      (print {action: "validator-removed", validator: validator})
+      (ok true)
+    )
   )
 )
 
@@ -329,6 +379,17 @@
     (var-set min-bridge-amount min-amount)
     (var-set max-bridge-amount max-amount)
     (print {action: "bridge-limits-updated", min-amount: min-amount, max-amount: max-amount})
+    (ok true)
+  )
+)
+
+(define-public (set-validation-threshold (new-threshold uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (> new-threshold u0) err-invalid-threshold)
+    (asserts! (<= new-threshold (var-get active-validator-count)) err-invalid-threshold)
+    (var-set validation-threshold new-threshold)
+    (print {action: "threshold-updated", new-threshold: new-threshold})
     (ok true)
   )
 )
@@ -386,20 +447,34 @@
     (asserts! (not (var-get bridge-paused)) err-bridge-paused)
     (asserts! (is-validator tx-sender) err-owner-only)
     (asserts! (> amount u0) err-invalid-amount)
+    (asserts! (not (has-validator-signed tx-hash tx-sender)) err-already-signed)
     
-    (let ((withdrawal-key {recipient: recipient, tx-hash: tx-hash}))
-      (asserts! (is-none (map-get? pending-withdrawals withdrawal-key)) err-duplicate-transaction)
+    (let ((withdrawal-key {recipient: recipient, tx-hash: tx-hash})
+          (current-sigs (get-transaction-signatures tx-hash))
+          (current-count (get signature-count current-sigs))
+          (current-validators (get validators current-sigs))
+          (new-count (+ current-count u1))
+          (new-validators (unwrap! (as-max-len? (append current-validators tx-sender) u10) err-invalid-threshold)))
       
-      (map-set pending-withdrawals withdrawal-key
-        {
-          amount: amount,
-          source-chain: source-chain,
-          timestamp: stacks-block-height,
-          claimed: false
-        }
+      (if (is-eq current-count u0)
+        (map-set pending-withdrawals withdrawal-key
+          {
+            amount: amount,
+            source-chain: source-chain,
+            timestamp: stacks-block-height,
+            claimed: false
+          }
+        )
+        true
       )
       
       (map-set validator-signatures {tx-hash: tx-hash, validator: tx-sender} true)
+      (map-set transaction-signatures tx-hash
+        {
+          signature-count: new-count,
+          validators: new-validators
+        }
+      )
       (update-validator-stats tx-sender)
       
       (print {
@@ -408,7 +483,9 @@
         recipient: recipient,
         amount: amount,
         source-chain: source-chain,
-        tx-hash: tx-hash
+        tx-hash: tx-hash,
+        signatures: new-count,
+        threshold: (var-get validation-threshold)
       })
       (ok true)
     )
@@ -417,6 +494,8 @@
 
 (define-public (claim-bridge-tokens (tx-hash (buff 32)))
   (begin
+    (asserts! (is-transaction-approved tx-hash) err-insufficient-signatures)
+    
     (let ((withdrawal-key {recipient: tx-sender, tx-hash: tx-hash}))
       (match (map-get? pending-withdrawals withdrawal-key)
         withdrawal-data
@@ -429,7 +508,8 @@
             )
             
             (let ((recipient-balance (get-balance tx-sender))
-                  (claim-amount (get amount withdrawal-data)))
+                  (claim-amount (get amount withdrawal-data))
+                  (sig-data (get-transaction-signatures tx-hash)))
               (var-set total-supply (+ (var-get total-supply) claim-amount))
               (set-balance tx-sender (+ recipient-balance claim-amount))
               
@@ -437,7 +517,9 @@
                 action: "bridge-claim",
                 recipient: tx-sender,
                 amount: claim-amount,
-                tx-hash: tx-hash
+                tx-hash: tx-hash,
+                signatures: (get signature-count sig-data),
+                validators: (get validators sig-data)
               })
               (ok claim-amount)
             )
@@ -465,3 +547,4 @@
 (map-set supported-chains u137 true)
 (map-set bridge-validators contract-owner true)
 (var-set bridge-launch-block stacks-block-height)
+(var-set active-validator-count u1)
