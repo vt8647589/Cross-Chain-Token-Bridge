@@ -20,6 +20,7 @@
 (define-data-var token-symbol (string-ascii 10) "CBT")
 (define-data-var token-decimals uint u6)
 (define-data-var bridge-fee uint u1000)
+(define-data-var fee-recipient principal contract-owner)
 (define-data-var min-bridge-amount uint u100000)
 (define-data-var max-bridge-amount uint u100000000000)
 
@@ -117,6 +118,10 @@
 
 (define-read-only (get-bridge-fee)
   (var-get bridge-fee)
+)
+
+(define-read-only (get-fee-recipient)
+  (var-get fee-recipient)
 )
 
 (define-read-only (get-bridge-limits)
@@ -372,6 +377,15 @@
   )
 )
 
+(define-public (set-fee-recipient (recipient principal))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (var-set fee-recipient recipient)
+    (print {action: "fee-recipient-updated", recipient: recipient})
+    (ok true)
+  )
+)
+
 (define-public (update-bridge-limits (min-amount uint) (max-amount uint))
   (begin
     (asserts! (is-eq tx-sender contract-owner) err-owner-only)
@@ -413,7 +427,7 @@
       (asserts! (is-none (map-get? bridge-transactions {tx-hash: tx-hash, destination-chain: destination-chain})) err-duplicate-transaction)
       
       (set-balance tx-sender (- sender-balance total-amount))
-      (set-balance contract-owner (+ (get-balance contract-owner) (var-get bridge-fee)))
+      (set-balance (var-get fee-recipient) (+ (get-balance (var-get fee-recipient)) (var-get bridge-fee)))
       
       (map-set bridge-transactions 
         {tx-hash: tx-hash, destination-chain: destination-chain}
