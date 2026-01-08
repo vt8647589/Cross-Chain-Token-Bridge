@@ -27,6 +27,7 @@
 (define-map token-balances principal uint)
 (define-map allowances {owner: principal, spender: principal} uint)
 (define-map supported-chains uint bool)
+(define-map chain-fees uint uint)
 (define-map bridge-transactions 
   {tx-hash: (buff 32), destination-chain: uint} 
   {
@@ -118,6 +119,10 @@
 
 (define-read-only (get-bridge-fee)
   (var-get bridge-fee)
+)
+
+(define-read-only (get-effective-fee (chain-identifier uint))
+  (default-to (var-get bridge-fee) (map-get? chain-fees chain-identifier))
 )
 
 (define-read-only (get-fee-recipient)
@@ -377,6 +382,15 @@
   )
 )
 
+(define-public (set-chain-fee (chain-identifier uint) (fee uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (map-set chain-fees chain-identifier fee)
+    (print {action: "chain-fee-updated", chain-identifier: chain-identifier, fee: fee})
+    (ok true)
+  )
+)
+
 (define-public (set-fee-recipient (recipient principal))
   (begin
     (asserts! (is-eq tx-sender contract-owner) err-owner-only)
@@ -417,7 +431,8 @@
     (asserts! (> amount u0) err-invalid-amount)
     
     (let ((sender-balance (get-balance tx-sender))
-          (total-amount (+ amount (var-get bridge-fee)))
+          (chain-fee (default-to (var-get bridge-fee) (map-get? chain-fees destination-chain)))
+          (total-amount (+ amount chain-fee))
           (tx-hash (keccak256 (concat 
             (concat (unwrap-panic (to-consensus-buff? tx-sender)) (unwrap-panic (to-consensus-buff? amount)))
             (concat recipient (unwrap-panic (to-consensus-buff? destination-chain)))
@@ -427,7 +442,7 @@
       (asserts! (is-none (map-get? bridge-transactions {tx-hash: tx-hash, destination-chain: destination-chain})) err-duplicate-transaction)
       
       (set-balance tx-sender (- sender-balance total-amount))
-      (set-balance (var-get fee-recipient) (+ (get-balance (var-get fee-recipient)) (var-get bridge-fee)))
+      (set-balance (var-get fee-recipient) (+ (get-balance (var-get fee-recipient)) chain-fee))
       
       (map-set bridge-transactions 
         {tx-hash: tx-hash, destination-chain: destination-chain}
@@ -440,7 +455,7 @@
         }
       )
       
-      (update-chain-statistics destination-chain amount (var-get bridge-fee))
+      (update-chain-statistics destination-chain amount chain-fee)
       
       (print {
         action: "bridge-lock",
@@ -449,7 +464,7 @@
         amount: amount,
         destination-chain: destination-chain,
         tx-hash: tx-hash,
-        fee: (var-get bridge-fee)
+        fee: chain-fee
       })
       (ok tx-hash)
     )
