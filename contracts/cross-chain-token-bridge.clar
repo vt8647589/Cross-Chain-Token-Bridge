@@ -231,6 +231,33 @@
   )
 )
 
+(define-read-only (preview-bridge-lock (amount uint) (recipient (buff 20)) (destination-chain uint))
+  (let (
+        (paused (var-get bridge-paused))
+        (chain-supported (is-chain-supported destination-chain))
+        (min-amt (var-get min-bridge-amount))
+        (max-amt (var-get max-bridge-amount))
+        (valid-amount (and (> amount u0) (>= amount min-amt) (<= amount max-amt)))
+        (sender tx-sender)
+        (sender-balance (get-balance sender))
+        (fee (default-to (var-get bridge-fee) (map-get? chain-fees destination-chain)))
+        (total (+ amount fee))
+        (hash (keccak256
+                (concat
+                  (concat (unwrap-panic (to-consensus-buff? sender)) (unwrap-panic (to-consensus-buff? amount)))
+                  (concat recipient (unwrap-panic (to-consensus-buff? destination-chain)))
+                )
+              ))
+       )
+    {
+      can-lock: (and (not paused) chain-supported valid-amount (>= sender-balance total)),
+      fee: fee,
+      total: total,
+      tx-hash: hash
+    }
+  )
+)
+
 (define-private (set-balance (who principal) (amount uint))
   (map-set token-balances who amount)
 )
