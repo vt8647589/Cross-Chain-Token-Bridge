@@ -13,6 +13,7 @@
 (define-constant err-insufficient-signatures (err u109))
 (define-constant err-already-signed (err u110))
 (define-constant err-invalid-threshold (err u111))
+(define-constant err-insufficient-allowance (err u112))
 
 (define-data-var bridge-paused bool false)
 (define-data-var total-supply uint u1000000000000)
@@ -107,6 +108,10 @@
 
 (define-read-only (get-balance (who principal))
   (default-to u0 (map-get? token-balances who))
+)
+
+(define-read-only (get-allowance (owner principal) (spender principal))
+  (default-to u0 (map-get? allowances {owner: owner, spender: spender}))
 )
 
 (define-read-only (get-total-supply)
@@ -284,6 +289,31 @@
       (set-balance sender (- sender-balance amount))
       (set-balance recipient (+ (get-balance recipient) amount))
       (print {action: "transfer", sender: sender, recipient: recipient, amount: amount, memo: memo})
+      (ok true)
+    )
+  )
+)
+
+(define-public (approve (spender principal) (amount uint))
+  (begin
+    (map-set allowances {owner: tx-sender, spender: spender} amount)
+    (print {action: "approve", owner: tx-sender, spender: spender, amount: amount})
+    (ok true)
+  )
+)
+
+(define-public (transfer-from (amount uint) (owner principal) (recipient principal) (memo (optional (buff 34))))
+  (begin
+    (asserts! (> amount u0) err-invalid-amount)
+    (let ((owner-balance (get-balance owner))
+          (allowance-key {owner: owner, spender: tx-sender})
+          (current-allowance (default-to u0 (map-get? allowances allowance-key))))
+      (asserts! (>= current-allowance amount) err-insufficient-allowance)
+      (asserts! (>= owner-balance amount) err-insufficient-balance)
+      (map-set allowances allowance-key (- current-allowance amount))
+      (set-balance owner (- owner-balance amount))
+      (set-balance recipient (+ (get-balance recipient) amount))
+      (print {action: "transfer-from", spender: tx-sender, owner: owner, recipient: recipient, amount: amount, memo: memo})
       (ok true)
     )
   )
